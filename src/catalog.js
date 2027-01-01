@@ -41,6 +41,7 @@ export const TANKS = [
   // 陸の水槽（恐竜の森）: land は環境の id（land.js の LANDS）。環境 16 × 10 × 8m を 0.25 倍で置く。h は地表から上端まで、water は生き物が居られる高さの上限。
   // 水槽選択の「太古の森」だけが使う（「水槽」タブのサイズには出さない）
   { id: 'dino', ja: '恐竜の森（400×250×200）', w: 4.0, d: 2.5, h: 1.8, water: 1.7, land: 'dinotank' },
+  { id: 'valley', ja: '恐竜の谷（400×250×200）', w: 4.0, d: 2.5, h: 1.8, water: 1.7, land: 'valley' },
 ];
 
 /**
@@ -122,10 +123,15 @@ export const FISH_KINDS = [
   { id: 'hallucigenia', group: '古代の海', style: 'crawl', habitat: 'floor', max: 10, behaviors: [Flee(), Wander()] },
   // 恐竜（陸の水槽「太古の森」だけ）。食性は Biotope3 の恐竜の森と同じ。体の大きさの比は、Biotope3 と同じく実物より縮めてある
   // preyRatio: 捕食できる獲物の体長の上限（省くと ENERGY.preyRatio）　bite: 噛みつき 1 回で獲物から減らす量（省くと ENERGY.bite）
-  { id: 'triceratops', group: '恐竜', style: 'walk', habitat: 'land', max: 6, behaviors: [Flee({ speed: 3 }), Wander()] },
-  { id: 'brachiosaurus', group: '恐竜', style: 'walk', habitat: 'land', max: 3, behaviors: [Wander()] },
-  { id: 'compsognathus', group: '恐竜', style: 'pack', habitat: 'land', max: 6, prey: ['triceratops'], preyRatio: 2, bite: 25, behaviors: [Hunt({ speed: 3 }), Rest(), Flock(), Wander()] },
-  { id: 'tyrannosaurus', group: '恐竜', style: 'walk', habitat: 'land', max: 2, prey: ['triceratops'], bite: 50, behaviors: [Hunt({ speed: 4, reach: 0.1 }), Rest(), Wander()] },
+  // land: その種を置ける陸の環境（TANKS の land）。太古の森の 4 種はゲームの素材、恐竜の谷の 4 種は自作のモデル（MyApps/3DModel/DinoOwn）
+  { id: 'triceratops', group: '恐竜', style: 'walk', habitat: 'land', land: 'dinotank', max: 6, behaviors: [Flee({ speed: 3 }), Wander()] },
+  { id: 'brachiosaurus', group: '恐竜', style: 'walk', habitat: 'land', land: 'dinotank', max: 3, behaviors: [Wander()] },
+  { id: 'compsognathus', group: '恐竜', style: 'pack', habitat: 'land', land: 'dinotank', max: 6, prey: ['triceratops'], preyRatio: 2, bite: 25, behaviors: [Hunt({ speed: 3 }), Rest(), Flock(), Wander()] },
+  { id: 'tyrannosaurus', group: '恐竜', style: 'walk', habitat: 'land', land: 'dinotank', max: 2, prey: ['triceratops'], bite: 50, behaviors: [Hunt({ speed: 4, reach: 0.1 }), Rest(), Wander()] },
+  { id: 'tricera', group: '恐竜', style: 'walk', habitat: 'land', land: 'valley', max: 6, behaviors: [Flee({ speed: 3 }), Wander()] },
+  { id: 'brachio', group: '恐竜', style: 'walk', habitat: 'land', land: 'valley', max: 3, behaviors: [Wander()] },
+  { id: 'compy', group: '恐竜', style: 'pack', habitat: 'land', land: 'valley', max: 6, prey: ['tricera'], preyRatio: 2, bite: 25, behaviors: [Hunt({ speed: 3 }), Rest(), Flock(), Wander()] },
+  { id: 'rex', group: '恐竜', style: 'walk', habitat: 'land', land: 'valley', max: 2, prey: ['tricera'], bite: 50, behaviors: [Hunt({ speed: 4, reach: 0.1 }), Rest(), Wander()] },
 ].filter((k) => !BUILD.exclude.includes(k.id)); // 公開版は、公開できない素材の種を外す（build.js）
 export const MAX_FISH = 160;
 
@@ -234,7 +240,13 @@ export const PRESETS = [
   { id: 'ancient', ja: '太古の森', size: 'dino', sand: 'coral_sand', backdrop: 'none', items: [],
     // 捕食者は代謝を下げる（獲物のトリケラトプスが 6 頭までのため。既定の 0.5 では、獲物がレフュージの 2 頭まで減り、ティラノサウルスが餓死した）
     fish: { triceratops: { n: 6, scale: 1 }, brachiosaurus: { n: 2, scale: 1 }, compsognathus: { n: 2, scale: 1, metabolic: 0.3 }, tyrannosaurus: { n: 1, scale: 1, metabolic: 0.25, preyGain: 60 } } },
+  // 恐竜の谷: 環境も恐竜も自作の陸の水槽（公開版に入る）。構成と捕食者の代謝は、太古の森と同じ
+  { id: 'valley', ja: '恐竜の谷', size: 'valley', sand: 'coral_sand', backdrop: 'none', items: [],
+    fish: { tricera: { n: 6, scale: 1 }, brachio: { n: 2, scale: 1 }, compy: { n: 2, scale: 1, metabolic: 0.3 }, rex: { n: 1, scale: 1, metabolic: 0.25, preyGain: 60 } } },
   { id: 'standard', ja: '標準の水槽', size: '120', sand: 'coral_sand', backdrop: 'rocks', fish: { aji: { n: 12, scale: 0.35 }, madai: { n: 2, scale: 0.4 }, kasago: { n: 1, scale: 0.8 } },
     items: [{ id: 'r0', x: -0.25, z: -0.06, yaw: 0.3, s: 0.7 }, { id: 'r2', x: 0.3, z: 0.02, yaw: 1.1, s: 1 }, { id: 'vallis', x: 0.42, z: -0.12, yaw: 0, s: 0.6 }] },
 ].filter((p) => !BUILD.hidePresets.includes(p.id));
 for (const p of PRESETS) for (const id of BUILD.exclude) delete p.fish[id];
+
+/** 種 k を、水槽 tank（TANKS の行）に置けるか: 陸の水槽には陸の種だけ（land を持つ種は、その環境だけ）、水の水槽には水の種だけ */
+export const fits = (k, tank) => (k.habitat === 'land') === !!tank?.land && (!k.land || k.land === tank.land);

@@ -19,6 +19,8 @@ const BITE_RATE = 1.0; // 噛みつきのクリップの再生の速さ
 const REACH = 0.15; // 足を固定するために脚を動かせる距離の上限 [体長]。超えた分は、固定した位置をずらす
 const RELEASE_TAU = 0.08; // 足が離れた後、ずれを 0 へ戻す時定数 [s]
 const IK_ITER = 3; // 脚の骨を回す繰り返しの回数
+const HINGE_REACH = 0.3; // ひざの蝶番の方式（rig.ik ＝ 'hinge'）で、足を動かせる距離の上限 [脚の長さ ＝ 上の骨 ＋ 下の骨]
+const SIDE_REACH = 0.5; // 同じ方式で、足を横（体の左右）へ動かせる距離の上限 [足から体の正中までの距離]。超えると、脚が反対側の脚と交差する
 const SAMPLE_FPS = 30; // 歩行のクリップを測るときの刻み [1/s]
 
 const v1 = new THREE.Vector3();
@@ -64,7 +66,7 @@ function analyze(id, src) {
     }
     action.stop();
     const dt = clip.duration / n;
-    let speed = 0, duty = 0;
+    let speed = 0, duty = 0, pivot = 0, pivots = 0;
     const planted = feet.map((_, j) => {
       const lo = Math.min(...h[j]), hi = Math.max(...h[j]);
       const back = new Float32Array(n); // 後ろへ動く速さ
@@ -81,6 +83,8 @@ function analyze(id, src) {
         if (!p[k]) continue;
         count++;
         sum += back[k];
+        pivot += s[j][k];
+        pivots++;
       }
       speed += count ? sum / count : 0;
       duty += count / n;
@@ -88,7 +92,8 @@ function analyze(id, src) {
     });
     let off = 0;
     for (let k = 0; k < n; k++) if (planted[0][k] && !planted[0][(k + n - 1) % n]) { off = k / n; break; }
-    out[name] = { v: speed / feet.length, dur: clip.duration, n, planted, off, duty: duty / feet.length };
+    // pivot ＝ 接地中の足の前後の位置の平均（モデルの座標）。体は、この点を支点に向きを変える
+    out[name] = { v: speed / feet.length, dur: clip.duration, n, planted, off, duty: duty / feet.length, pivot: pivots ? pivot / pivots : 0 };
   }
   mixer.stopAllAction();
   return out;
@@ -117,6 +122,9 @@ export class Walker extends RigActor {
     this.turnRadius = (rig.turnRadius ?? 0.5) * length; // 旋回の半径の下限 [m]（その場で回らない）
     // 足の裏から体の中心（object の原点）までの高さ [m]。モデルの y ＝ 0 が地面
     this.sole = -this.fit.position.y;
+    // 向きを変える支点 ＝ 接地中の足の前後の位置の平均（体の中心から前へ [m]）。School が、体の中心ではなくこの点を進む向きへ動かす。
+    // 体の中心を支点にすると、足が中心から離れている種（ティラノサウルスは 0.125 × 体長 前）は、旋回のたびに足が横へ引かれて脚が交差する
+    this.pivotZ = rig.ik === 'hinge' ? walk.pivot * this.unit + this.fit.position.z : 0;
     this.phase = Math.random(); // 歩行の位相（0〜1）。歩行のクリップが共有する
     this.rate = 1; // 再生の速さ
     this.speed = 0; // 体の速さ [m/s]（生まれたときの倍率を掛ける前）
@@ -132,7 +140,7 @@ export class Walker extends RigActor {
       const bone = model.getObjectByName(name);
       const chain = [];
       for (let b = bone.parent; b && chain.length < depth; b = b.parent) chain.push({ bone: b, anim: b.quaternion.clone(), wrote: b.quaternion.clone() });
-      return { bone, chain, locked: false, lock: new THREE.Vector3(), offset: new THREE.Vector3(), last: new THREE.Vector3(), seen: false };
+      return { bone, chain, locked: false, lock: new THREE.Vector3(), offset: new THREE.Vector3(), last: new THREE.Vector3(), seen: false, axis: null };
     });
     this.moved = null; // 前のフレームの位置（進んだ距離を測る）
     this.#blend(0);
@@ -142,6 +150,11 @@ export class Walker extends RigActor {
 
   get currentSpeed() {
     return this.speed * this.object.scale.x;
+  }
+
+  /** 向きを変える支点の位置（体の中心から前へ [m]） */
+  get pivot() {
+    return this.pivotZ * this.object.scale.x;
   }
 
   /**
@@ -258,10 +271,19 @@ export class Walker extends RigActor {
       }
     }
     this.object.updateMatrixWorld(true);
-    const reach = REACH * this.length * this.object.scale.x;
+    const reach0 = REACH * this.length * this.object.scale.x;
     const probe = Walker.probe;
     for (let j = 0; j < this.feet.length; j++) {
       const f = this.feet[j];
+      let reach = reach0;
+      if (this.rig.ik === 'hinge') {
+        // 脚の短い種は、体長の割合の上限では脚が大きく傾く。脚の長さの割合でも制限する
+        const n = f.chain.length;
+        v1.setFromMatrixPosition(f.chain[n - 1].bone.matrixWorld);
+        v2.setFromMatrixPosition(f.chain[n - 2].bone.matrixWorld);
+        v3.setFromMatrixPosition((n > 2 ? f.chain[n - 3].bone : f.bone).matrixWorld);
+        reach = Math.min(reach, HINGE_REACH * (v1.distanceTo(v2) + v2.distanceTo(v3)));
+      }
       const p = v1.setFromMatrixPosition(f.bone.matrixWorld); // クリップの足の位置
       const planted = this.#planted(j);
       if (planted) {
@@ -274,6 +296,19 @@ export class Walker extends RigActor {
         }
         f.offset.subVectors(f.lock, p);
         f.offset.y = 0;
+        if (this.rig.ik === 'hinge') {
+          // 体が横へ動いた分（ほかの個体からの押し離し・壁での位置の制限）は、足を横へ滑らせて受ける（脚を交差させない）
+          const side = v2.setFromMatrixColumn(o.matrixWorld, 0).normalize();
+          const from = v3.setFromMatrixPosition(o.matrixWorld);
+          const cap = SIDE_REACH * Math.abs((p.x - from.x) * side.x + (p.z - from.z) * side.z);
+          const lat = f.offset.x * side.x + f.offset.z * side.z;
+          if (Math.abs(lat) > cap) {
+            const cut = lat - Math.sign(lat) * cap;
+            f.offset.x -= cut * side.x;
+            f.offset.z -= cut * side.z;
+            f.lock.copy(p).add(f.offset);
+          }
+        }
         const len = f.offset.length();
         if (len > reach) {
           // 脚が届かない: 固定した位置を、届く所までずらす（この分だけ滑る）
@@ -294,7 +329,10 @@ export class Walker extends RigActor {
         if (f.offset.length() > 0.999 * reach) by.sat += dt;
       }
       if (probe.on) f.last.copy(p);
-      if (f.offset.lengthSq() > 1e-12) this.#reach(f, v2.copy(p).add(f.offset));
+      if (f.offset.lengthSq() > 1e-12) {
+        if (this.rig.ik === 'hinge') this.#hinge(f, f.offset);
+        else this.#reach(f, v2.copy(p).add(f.offset));
+      }
       if (probe.on && planted) {
         v3.setFromMatrixPosition(f.bone.matrixWorld);
         if (f.seen) {
@@ -308,6 +346,58 @@ export class Walker extends RigActor {
       }
       for (const c of f.chain) c.wrote.copy(c.bone.quaternion);
     }
+  }
+
+  /**
+   * 脚を、ひざの蝶番と股関節だけで動かす（rig.ik ＝ 'hinge'）。足をずれ offset の分だけ平行に動かす。
+   *   骨: 上（股関節・肩）up → 下（ひざ・ひじ）low → 先（足首・手首）end。chain が 2 本なら、先は足の骨そのもの
+   *   ① ひざ: 曲がる面（up・low・end の 3 点の面）の中で、股関節から先までの長さが目標に合う角度へ回す
+   *   ② 股関節: 先が目標へ来るように、最小の回転で向きを変える
+   *   ③ 先より下の骨: 世界での向きを元へ戻す（足の裏の向きはクリップのまま。足は offset だけ平行に動く）
+   * CCD（#reach）は、足に近い骨から回すため、足首とひざが大きく折れる（実測 50〜70°）。
+   */
+  #hinge(f, offset) {
+    const n = f.chain.length;
+    const up = f.chain[n - 1].bone, low = f.chain[n - 2].bone;
+    const end = n > 2 ? f.chain[n - 3].bone : f.bone;
+    const a = v2.setFromMatrixPosition(up.matrixWorld);
+    const b = v3.setFromMatrixPosition(low.matrixWorld);
+    const c = new THREE.Vector3().setFromMatrixPosition(end.matrixWorld);
+    const t = new THREE.Vector3().copy(c).add(offset);
+    const keep = n > 2 ? end.getWorldQuaternion(new THREE.Quaternion()) : null;
+    const ba = new THREE.Vector3().subVectors(a, b), bc = new THREE.Vector3().subVectors(c, b);
+    const l1 = ba.length(), l2 = bc.length();
+    if (l1 < 1e-9 || l2 < 1e-9) return;
+    // ① ひざ。曲がる面の法線（ba × bc）は、脚がまっすぐに近いと決まらないので、決まったときの向き（体の座標）を覚えて使う
+    const axis = new THREE.Vector3().crossVectors(ba, bc);
+    const inv = this.object.getWorldQuaternion(q1).invert();
+    if (axis.length() > 0.05 * l1 * l2) (f.axis ??= new THREE.Vector3()).copy(axis.normalize()).applyQuaternion(inv);
+    if (f.axis) {
+      axis.copy(f.axis).applyQuaternion(q1.invert());
+      const d = THREE.MathUtils.clamp(t.distanceTo(a), Math.abs(l1 - l2) * 1.02 + 1e-6, (l1 + l2) * 0.998);
+      const now = Math.acos(THREE.MathUtils.clamp(ba.dot(bc) / (l1 * l2), -1, 1));
+      const goal = Math.acos(THREE.MathUtils.clamp((l1 * l1 + l2 * l2 - d * d) / (2 * l1 * l2), -1, 1));
+      this.#turnBone(low, q1.setFromAxisAngle(axis, goal - now));
+    }
+    // ② 股関節
+    c.setFromMatrixPosition(end.matrixWorld);
+    a.setFromMatrixPosition(up.matrixWorld);
+    const from = c.sub(a).normalize(), to = t.sub(a).normalize();
+    this.#turnBone(up, q1.setFromUnitVectors(from, to));
+    // ③ 先の向きを戻す
+    if (keep) {
+      end.parent.getWorldQuaternion(q3).invert();
+      end.quaternion.copy(q3.multiply(keep));
+      end.updateMatrixWorld(true);
+    }
+  }
+
+  /** 骨 b に、世界の座標での回転 q を掛ける */
+  #turnBone(b, q) {
+    b.getWorldQuaternion(q2);
+    b.parent.getWorldQuaternion(q3).invert();
+    b.quaternion.copy(q3.multiply(q).multiply(q2));
+    b.updateMatrixWorld(true);
   }
 
   /** 脚の骨（足に近い順）を回して、足の骨を target へ動かす（CCD: 骨ごとに「骨 → 足」を「骨 → 目標」へ向ける回転を掛ける） */

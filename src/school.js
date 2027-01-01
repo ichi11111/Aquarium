@@ -506,6 +506,12 @@ export class School {
     if (land) {
       a.pos.x += a.pushX * dt;
       a.pos.z += a.pushZ * dt;
+      //    歩く種は、足の位置（体の中心から pivot だけ前）を支点に向きを変える: 足の位置が横へ動かないよう、体の中心を横へ動かす
+      const z0 = a.actor.pivot;
+      if (z0) {
+        a.pos.x -= z0 * Math.cos(a.yaw) * a.omega * dt;
+        a.pos.z += z0 * Math.sin(a.yaw) * a.omega * dt;
+      }
     }
     this.#habitat.confine(a, dt);
     a.actor.object.position.copy(a.pos);

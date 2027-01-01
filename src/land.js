@@ -3,7 +3,7 @@
 // 環境の glb は、Biotope3 の環境「恐竜の森」（MyApps/3DModel/DinoTank/DinoTank.blend）と同じノード名を持つ:
 //   terrain 地面 / water 池の水面 / obstacle_* 通れない物（幹・大岩）/ backdrop 背面の写真 / glass_* ガラス / frame 黒枠 / tree_* fern_* 装飾
 // 差し替える材質（名前で選ぶ。RealityKit 用の差し替え MyApps/3DModel/DinoTank/tools/patch_usdz.py と同じ役割）:
-//   M_backdrop 照明に反応しない写真 / M_glass フレネルだけの薄い膜 / M_water 自前の池 / M_spray・Fern_* 切り抜きの葉
+//   M_backdrop 照明に反応しない写真 / M_glass フレネルだけの薄い膜 / M_water 自前の池 / M_spray・Fern_*・Leaf_* 切り抜きの葉
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { TIME, TONE } from './water.js';
@@ -19,6 +19,12 @@ export const LANDS = {
   dinotank: {
     file: 'dinotank.glb', scale: 0.25, ground: 0.8, pond: 0.62,
     lamp: [6.0, 7.75, -3.9], aim: [2.0, 0.8, 0.4],
+    leaf: 'spray_normal.png', ripple: 'ripple_normal.png',
+  },
+  // 恐竜の谷: 配置・池・背景が自作の環境（MyApps/3DModel/DinoOwn/env）。lamp は日の光の来る向き（左の手前の上）に置く
+  valley: {
+    file: 'dinovalley.glb', scale: 0.25, ground: 0.8, pond: 0, // 池は無い（水位 0 ＝ 地面より下）
+    lamp: [-6.5, 8.6, 1.5], aim: [0.5, 0.8, 0.0],
     leaf: 'spray_normal.png', ripple: 'ripple_normal.png',
   },
 };
@@ -92,10 +98,12 @@ export async function loadLand(id) {
   const spec = LANDS[id];
   const loader = new GLTFLoader();
   const tex = new THREE.TextureLoader();
-  const [gltf, ripple, leaf] = await Promise.all([loader.loadAsync(DIR + spec.file), tex.loadAsync(DIR + spec.ripple), leafNormal ?? tex.loadAsync(DIR + spec.leaf)]);
-  leafNormal = leaf;
-  leaf.flipY = false; // glb の UV に合わせる
-  leaf.anisotropy = 8;
+  const [gltf, ripple, leaf] = await Promise.all([loader.loadAsync(DIR + spec.file), tex.loadAsync(DIR + spec.ripple), spec.leaf ? leafNormal ?? tex.loadAsync(DIR + spec.leaf) : null]);
+  if (leaf) {
+    leafNormal = leaf;
+    leaf.flipY = false; // glb の UV に合わせる
+    leaf.anisotropy = 8;
+  }
   ripple.wrapS = ripple.wrapT = THREE.RepeatWrapping;
   const group = gltf.scene;
   const s = spec.scale;
@@ -161,7 +169,7 @@ export async function loadLand(id) {
     }
     if (name === 'M_water_side') return new THREE.MeshBasicMaterial({ color: new THREE.Color(0.05, 0.065, 0.055), fog: false });
     if (name === 'M_bulb') return new THREE.MeshBasicMaterial({ color: new THREE.Color(3.0, 2.6, 2.0), fog: false }); // 1 を超える明るさ（後処理でにじむ）
-    if (name === 'M_spray' || name.startsWith('Fern')) {
+    if (name === 'M_spray' || name.startsWith('Fern') || name.startsWith('Leaf')) {
       // 葉の板: 半透明にせず、切り抜く（深度を書く。影も切り抜きの形で落ちる）
       old.transparent = false;
       old.alphaTest = 0.4;

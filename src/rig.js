@@ -108,6 +108,31 @@ export const RIGS = {
     feet: ['bip_toe_l', 'bip_toe_r'], chain: 3,
     gaits: { walk: 'walk', run: 'flee', hunt: 'chase' }, spine: [], bend: 0, roll: 0,
   },
+  // 自作の恐竜 4 種（陸の水槽「恐竜の谷」）。形・皮膚・骨・動きとも自作（MyApps/3DModel/DinoOwn。クリップの範囲は <名前>_clips.json）
+  tricera: {
+    ja: 'トリケラトプス', typicalCm: 50, cruise: 0.05, yaw: 0, fps: 30,
+    clips: { idle: [0, 240], walk: [246, 306], flee: [312, 334] },
+    feet: ['toe_l', 'toe_r', 'finger_l', 'finger_r'], chain: 3, ik: 'hinge',
+    gaits: { walk: 'walk', run: 'flee', hunt: 'flee' }, spine: [], bend: 0, roll: 0,
+  },
+  brachio: {
+    ja: 'ブラキオサウルス', typicalCm: 110, cruise: 0.05, yaw: 0, fps: 30,
+    clips: { idle: [0, 240], walk: [246, 330], flee: [336, 390] },
+    feet: ['toe_l', 'toe_r', 'finger_l', 'finger_r'], chain: 3, ik: 'hinge',
+    gaits: { walk: 'walk', run: 'flee', hunt: 'flee' }, spine: [], bend: 0, roll: 0,
+  },
+  compy: {
+    ja: 'コンプソグナトゥス', typicalCm: 30, cruise: 0.1, yaw: 0, fps: 30,
+    clips: { idle: [0, 180], walk: [186, 204], flee: [210, 220], chase: [538, 548], bite: [554, 626] },
+    feet: ['toe_l', 'toe_r'], chain: 3, ik: 'hinge',
+    gaits: { walk: 'walk', run: 'flee', hunt: 'chase' }, spine: [], bend: 0, roll: 0,
+  },
+  rex: {
+    ja: 'ティラノサウルス', typicalCm: 88, cruise: 0.1, yaw: 0, fps: 30,
+    clips: { idle: [0, 180], walk: [186, 234], flee: [240, 267], chase: [585, 612], bite: [618, 690] },
+    feet: ['toe_l', 'toe_r'], chain: 3, ik: 'hinge',
+    gaits: { walk: 'walk', run: 'flee', hunt: 'chase' }, spine: [], bend: 0, roll: 0,
+  },
 };
 
 const BEND_GAIN = 0.45; // 旋回の角速度 1 rad/s あたりの、体を曲げる角度の合計 [rad]

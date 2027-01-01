@@ -1,5 +1,5 @@
 // 編集パネル（水槽・生物・オブジェクト）。設定を書き換えて、変えた種類を onChange で知らせる。水槽の種類は、メニューバーの「水槽選択」（main.js）
-import { TANKS, FISH_KINDS, HABITATS, ITEMS, SANDS, BACKDROPS, LIGHTS, ON_OFF, DUSTS, MAX_FISH, MAX_ITEMS } from './catalog.js';
+import { TANKS, FISH_KINDS, fits, HABITATS, ITEMS, SANDS, BACKDROPS, LIGHTS, ON_OFF, DUSTS, MAX_FISH, MAX_ITEMS } from './catalog.js';
 import { totalFish } from './state.js';
 import { School, fishInfo } from './school.js';
 import { ENERGY, TUNE, tuneFor } from './behaviors.js';
@@ -91,7 +91,7 @@ export function buildUI(app) {
       const depthCm = Math.round(TANKS.find((t) => t.id === app.state.size).d * 100);
       let group = '';
       for (const k of FISH_KINDS) {
-        if ((k.habitat === 'land') !== isLand()) continue; // 陸の水槽には陸の種だけ、水の水槽には水の種だけ
+        if (!fits(k, TANKS.find((t) => t.id === app.state.size))) continue; // 陸の水槽には陸の種だけ、水の水槽には水の種だけ
         if (k.group !== group) out.push(h('h3', { textContent: (group = k.group) }));
         const info = fishInfo(k.id);
         const f = app.state.fish[k.id];

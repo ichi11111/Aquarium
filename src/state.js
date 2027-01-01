@@ -1,6 +1,6 @@
 // 水槽の設定（1 つの JSON）。保存は localStorage、共有は URL の #s= に入れる。
 import { tuneFor } from './behaviors.js';
-import { PRESETS, TANKS, FISH_KINDS, ITEMS, SANDS, BACKDROPS, LIGHTS, ON_OFF, DUSTS, MAX_FISH, MAX_ITEMS } from './catalog.js';
+import { PRESETS, TANKS, FISH_KINDS, fits, ITEMS, SANDS, BACKDROPS, LIGHTS, ON_OFF, DUSTS, MAX_FISH, MAX_ITEMS } from './catalog.js';
 
 const KEY = 'aquatank.state.v1';
 
@@ -59,13 +59,14 @@ export function sanitize(raw) {
 /** 水槽の種類ごとに持つ部分（大きさ・砂・壁紙・置く物・生物） */
 export function part(raw, d) {
   // 陸の水槽（恐竜の森）の種類は、大きさが決まっている。水の水槽の控え（旧版の「太古の森」）は使わず、表の値にする
-  const land = !!TANKS.find((t) => t.id === d.size)?.land;
+  const tank = TANKS.find((t) => t.id === d.size);
+  const land = !!tank?.land;
   if (land && raw !== d && raw.size !== d.size) return part(d, d);
   const s = { size: land ? d.size : pick(TANKS.filter((t) => !t.land), raw.size, d.size), sand: pick(SANDS, raw.sand, d.sand), backdrop: pick(BACKDROPS, raw.backdrop, d.backdrop), fish: {}, items: [] };
   let total = 0;
   for (const k of FISH_KINDS) {
     const f = raw.fish?.[k.id];
-    if (!f || (k.habitat === 'land') !== land) continue; // 陸の水槽には陸の種だけ、水の水槽には水の種だけ
+    if (!f || !fits(k, tank)) continue; // 陸の水槽には陸の種だけ、水の水槽には水の種だけ
     const n = Math.round(num(f.n, 0, Math.min(k.max, MAX_FISH - total), 0));
     if (n > 0) {
       s.fish[k.id] = { n, scale: num(f.scale, 0.3, 3, 1) };
