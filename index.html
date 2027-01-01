@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Aquarium</title>
+<style>
+  :root { --bg: rgba(14, 20, 28, 0.82); --line: rgba(255, 255, 255, 0.14); --text: #e8eef4; --sub: #9fb0c0; --accent: #4fb3d9; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #05080c; color: var(--text);
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Segoe UI", sans-serif; }
+  #stage { position: fixed; inset: 0; }
+  #stage canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  /* メニューバー: 画面の下の中央（編集パネルを開いている間は、残りの幅の中央） */
+  #bar { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; z-index: 6;
+    padding: 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; backdrop-filter: blur(12px); }
+  #bar button { background: none; color: var(--text); border: 1px solid transparent; border-radius: 9px;
+    padding: 8px 16px; font: inherit; cursor: pointer; white-space: nowrap; }
+  #bar button:disabled { color: var(--sub); opacity: 0.5; cursor: default; }
+  .btn { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+    padding: 7px 12px; font: inherit; cursor: pointer; backdrop-filter: blur(10px); }
+  #bar button:not(:disabled):hover, .btn:hover { border-color: var(--accent); }
+  #bar button.on { background: var(--accent); color: #04202c; border-color: var(--accent); }
+  #status { position: fixed; left: 14px; top: 12px; color: var(--sub); text-shadow: 0 1px 2px #000; z-index: 5; pointer-events: none; }
+  /* 水槽選択の一覧（メニューバーの上に開く） */
+  #tankMenu { position: absolute; left: 0; bottom: calc(100% + 8px); min-width: 220px; padding: 6px; display: flex; flex-direction: column; gap: 2px;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 12px; backdrop-filter: blur(12px); }
+  #tankMenu.hidden { display: none; }
+  #tankMenu button { text-align: left; }
+  #tankMenu button.on { background: none; color: var(--accent); border-color: var(--accent); }
+  #panel { position: fixed; right: 12px; top: 12px; bottom: 12px; width: 320px; background: var(--bg); border: 1px solid var(--line);
+    border-radius: 12px; display: flex; flex-direction: column; z-index: 5; backdrop-filter: blur(12px); }
+  #panel.hidden { display: none; }
+  #tabs { display: flex; border-bottom: 1px solid var(--line); }
+  #tabs button { flex: 1; background: none; border: 0; color: var(--sub); padding: 10px 0; font: inherit; cursor: pointer;
+    border-bottom: 2px solid transparent; }
+  #tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+  #body { flex: 1; overflow-y: auto; padding: 12px; }
+  h3 { margin: 14px 0 6px; font-size: 12px; color: var(--sub); font-weight: 600; letter-spacing: 0.04em; }
+  h3:first-child { margin-top: 0; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+  .row > label { flex: 0 0 84px; color: var(--sub); }
+  .row > select, .row > input[type=range] { flex: 1; min-width: 0; }
+  select { background: #101821; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 6px; font: inherit; }
+  input[type=range] { accent-color: var(--accent); }
+  .val { flex: 0 0 44px; text-align: right; color: var(--sub); font-variant-numeric: tabular-nums; }
+  .fish { border-top: 1px solid var(--line); padding: 8px 0; }
+  .fish .name { flex: 1; }
+  .fish .name small { color: var(--sub); margin-left: 6px; }
+  .fish .name small.live { color: var(--accent); }
+  .fish .diet { margin: 2px 0 0; }
+  .more { flex: 0 0 22px; width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 1px solid var(--accent); background: none; color: var(--accent);
+    font: inherit; line-height: 1; cursor: pointer; }
+  .detail { margin: 6px 0 2px 30px; padding: 6px 0 2px 10px; border-left: 2px solid var(--line); }
+  .detail .row > label { flex: 0 0 76px; }
+  .step { display: flex; align-items: center; gap: 6px; }
+  .step button { width: 26px; height: 26px; border-radius: 6px; border: 1px solid var(--line); background: #101821; color: var(--text);
+    font: inherit; cursor: pointer; }
+  .step span { width: 26px; text-align: center; font-variant-numeric: tabular-nums; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .grid button { background: #101821; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 6px;
+    font: inherit; cursor: pointer; text-align: left; }
+  .grid button:hover { border-color: var(--accent); }
+  .note { color: var(--sub); font-size: 12px; margin: 6px 0; }
+  .sel { border: 1px solid var(--accent); border-radius: 8px; padding: 8px; margin-top: 8px; }
+  .danger { color: #ff9a8a; }
+  #loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #05080c;
+    color: var(--sub); z-index: 9; transition: opacity 0.4s; }
+  #loading.done { opacity: 0; pointer-events: none; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/build/three.module.js", "three/addons/": "./vendor/three/addons/" } }
+</script>
+</head>
+<body>
+<div id="stage"></div>
+<span id="status"></span>
+<div id="bar">
+  <div id="tankMenu" class="hidden"></div>
+  <button id="tankBtn">水槽選択</button>
+  <button id="editBtn" class="on">編集</button>
+  <button id="viewBtn">全体表示</button>
+  <button id="vrBtn" disabled>VR 表示</button>
+</div>
+<div id="panel">
+  <div id="tabs"></div>
+  <div id="body"></div>
+</div>
+<div id="loading">読み込み中…</div>
+<a href="credits.html" style="position:fixed;left:14px;bottom:10px;font-size:11px;color:#7d8798;text-decoration:none;z-index:8">クレジット</a>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
