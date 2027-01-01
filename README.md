@@ -16,5 +16,3 @@
 | アンプレクトベルア | [Amplectobelua symbrachiata](https://sketchfab.com/3d-models/none-9b02b764135a453c8a79feb746471c1e) | Oxford University Museum of Natural History | CC BY-NC 4.0 |
 | アノマロカリス・オパビニア・珊瑚ほか | 自作 | ― | ― |
 | three.js | `vendor/three/` | three.js authors | MIT |
-
-Sketchfab のモデルは、glb へ変換し、三角形を減らした。
