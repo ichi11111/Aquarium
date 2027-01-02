@@ -6,8 +6,9 @@ import { TANKS, ITEMS, BACKDROPS, LIGHTS, DUSTS } from './catalog.js';
 import { TIME, WATER, PLACE, packTank, makeSurface, makePane, makeDust, makeShafts } from './water.js';
 import { gradientTexture, sceneTexture } from './backdrop.js';
 import { loadLand, LAND_LIGHT } from './land.js';
+import { freeModel, dropImages } from './rig.js';
 
-export { TIME };
+export { TIME, PLACE };
 
 const KIT = new URL('../kit/', import.meta.url).href;
 const OWN = new URL('../models/', import.meta.url).href; // 自作の置く物（models/objects/。catalog.js の ITEMS の own: true）
@@ -236,6 +237,7 @@ const LANDS_READY = new Map(); // 陸の環境の id → { land, floor, obstacle
 async function readyLand(id, dims) {
   if (LANDS_READY.has(id)) return LANDS_READY.get(id);
   const land = await loadLand(id);
+  dropImages(land.group); // 画像のメモリを、GPU へ送った後に返す
   const p = land.terrain.geometry.attributes.position;
   // 格子の分割数: 頂点の x・z の値の種類を数える（見積もりで決めると、升目がずれて高さが狂う）
   const xs = new Set(), zs = new Set();
@@ -300,7 +302,6 @@ export function sandHeight(x, z, d, hs) {
   return hs * (0.11 * t ** 1.35 + 0.05 * (fbm(wx * 3.2 + 2, wz * 3.2) - 0.5) + 0.016 * (fbm(wx * 11 + 5, wz * 11 - 4) - 0.5)) + 0.004 * (fbm(x * 42, z * 42 + 9) - 0.5);
 }
 
-const _corner = new THREE.Vector3(), _eye = new THREE.Vector3(), _normal = new THREE.Vector3();
 
 export class Tank {
   /** この中に水槽の物をすべて入れる。魚もここへ入れる */
@@ -316,7 +317,6 @@ export class Tank {
   land = null;
   #landObstacles = [];
   /** 鏡（水面の裏・ガラス 4 枚の内側） */
-  mirrors = [];
   /** 水の減衰の値（water.js の差し込み口が読む。color 散乱の色・near 濁りの吸収・far 水槽の寸法） */
   fog = new THREE.Fog(0x000000, 0, packTank(TANKS[1]));
 
@@ -328,7 +328,6 @@ export class Tank {
   #backdrop = null;
   #backdropImage = null;
   #floor = null;
-  #mirrorSize = [512, 512];
   // 照明: 真上やや左からのスポット（影あり）・左を青く照らすスポット・手前からの弱い青・空と床の色
   #key = new THREE.SpotLight(0xffffff, 4.2, 0, 0.62, 1, 0);
   #rim = new THREE.SpotLight(0xffffff, 0.8, 0, 0.5, 1, 0);
@@ -385,13 +384,17 @@ export class Tank {
   async #setLand(id) {
     if (this.land) this.group.remove(this.land.group);
     this.land = null;
+    // 使わなくなった陸の環境を捨てる（形・材質・テクスチャ。戻るときは読み込み直す）
+    for (const [key, r] of LANDS_READY) {
+      if (key === id) continue;
+      freeModel(r.land.group);
+      LANDS_READY.delete(key);
+    }
     this.#landObstacles = [];
     this.#sand.visible = this.#effects.visible = !id;
     if (!id) return;
     const { w, d } = this.dims;
     const ready = await readyLand(id, this.dims);
-    for (const m of this.mirrors) m.dispose();
-    this.mirrors = [];
     this.#clear(this.#shell);
     this.#clear(this.#sand);
     this.#clear(this.#effects);
@@ -435,8 +438,6 @@ export class Tank {
   /** ガラス 4 枚・四隅の小口・上下の黒枠・水面・水位の線 */
   #buildShell() {
     const { w, d, h, water } = this.dims;
-    for (const m of this.mirrors) m.dispose();
-    this.mirrors = [];
     this.#clear(this.#shell);
     // 置き場所: 手前のガラスが、自分から PLACE.front の距離
     this.group.position.set(0, PLACE.y, -(PLACE.front + d / 2));
@@ -457,17 +458,13 @@ export class Tank {
     surface.position.y = water;
     surface.userData.surface = true;
     this.#shell.add(surface);
-    this.mirrors.push(surface);
     // ガラス（内側が鏡）: 左・右・奥・手前
     for (const [pw, x, z, ry] of [[d, -w / 2, 0, Math.PI / 2], [d, w / 2, 0, -Math.PI / 2], [w, 0, -d / 2, 0], [w, 0, d / 2, Math.PI]]) {
       const m = makePane(pw, gh);
       m.position.set(x, gy, z);
       m.rotation.y = ry;
-      m.userData.half = [pw / 2, gh / 2];
       this.#shell.add(m);
-      this.mirrors.push(m);
     }
-    for (const m of this.mirrors) m.setSize(...this.#mirrorSize);
 
     // ガラスの小口（切り口の暗い青緑）: 四隅の縦の柱
     const t = 0.01 * k;
@@ -687,34 +684,11 @@ export class Tank {
     this.#backdrop?.material.color.setScalar(0.25 + 0.75 * bright);
   }
 
-  /** 鏡像の絵の大きさ [画素] */
-  setMirrorSize(w, h) {
-    this.#mirrorSize = [w, h];
-    for (const m of this.mirrors) m.setSize(w, h);
-  }
-
-  /** 鏡を使わない表示（VR）へ切り替える。鏡の面は、水の色だけになる */
-  mirrorsOff() {
-    for (const m of this.mirrors) m.material.uniforms.uOn.value = 0;
-  }
-
-  /** 鏡像を描き直す（毎フレーム、場面を描く前に呼ぶ）。全反射する角度で見えている面だけを描く */
-  updateMirrors(renderer, scene, camera) {
-    _eye.setFromMatrixPosition(camera.matrixWorld);
-    for (const m of this.mirrors) {
-      if (m.userData.half) {
-        // ガラス: 四隅と中央のどれかを、法線から 45° より浅い角度で見ているときだけ
-        _normal.set(0, 0, 1).transformDirection(m.matrixWorld);
-        const [hx, hy] = m.userData.half;
-        let min = 1;
-        for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]]) {
-          _corner.set(sx * hx, sy * hy, 0).applyMatrix4(m.matrixWorld);
-          min = Math.min(min, _corner.subVectors(_eye, _corner).normalize().dot(_normal));
-        }
-        if (min > 0.7) continue;
-      }
-      m.update(renderer, scene, camera);
-    }
+  /** 水槽の外形（世界の座標の箱）: 黒枠の外側まで。VR の台が、この箱の下に付く */
+  outline() {
+    this.group.updateMatrixWorld(true);
+    // 陸の水槽は、環境の黒枠（frame）で測る（木の枝が、ガラスの外へ少し出るため）
+    return new THREE.Box3().setFromObject(this.land ? this.land.group.getObjectByName('frame') ?? this.land.group : this.#shell);
   }
 
   /** 置く物を並べ直す */

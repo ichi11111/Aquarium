@@ -32,7 +32,7 @@ const half = (a) => 0.5 * (a.actor.height ?? 0);
  * 砂との接触距離 [m]: 生息域の値と、体の高さの半分 ＋ 0.05 × 体長 の大きい方。
  * 捕食の状態（a.dive）では、位置の制限と同じ値（AVOID.thin × 体長 か、体の高さの半分）まで縮める（砂の上の獲物へ口が届くように）
  */
-const diveGap = (a) => Math.max(AVOID.thin * a.len, half(a));
+const diveGap = (a) => Math.max(0.08 * a.len, 0.6 * half(a));
 const floorGap = (a) => (a.dive && !HABITATS[a.kind.habitat].walk ? diveGap(a) : Math.max(HABITATS[a.kind.habitat].floor * a.len, half(a) + 0.05 * a.len));
 /** 水面との接触距離 [m] */
 const surfaceGap = (a) => Math.max(AVOID.surface * a.len, half(a) + 0.05 * a.len);
@@ -169,7 +169,8 @@ export class Habitat {
     const mx = Math.min(Math.max(AVOID.side * L, reach * Math.abs(Math.sin(a.yaw) * ce)) + GAP, w / 2);
     const mz = Math.min(Math.max(AVOID.side * L, reach * Math.abs(Math.cos(a.yaw) * ce)) + GAP, d / 2);
     // 背の高い体（殻・尾扇）は、体の高さの半分も足す
-    const my = Math.max(AVOID.thin * L, reach * Math.abs(Math.sin(a.elev)) + half(a) * ce);
+    // 捕食の状態では、鼻先の分を数えない（頭を下げたまま、砂の上の獲物まで下りる。2027-01-03）
+    const my = a.dive ? diveGap(a) : Math.max(AVOID.thin * L, reach * Math.abs(Math.sin(a.elev)) + half(a) * ce);
     const x = clamp(p.x, -w / 2 + mx, w / 2 - mx);
     const z = clamp(p.z, -d / 2 + mz, d / 2 - mz);
     const top = water - my;

@@ -56,6 +56,7 @@ export const RIGS = {
     clips: { idle: [0, 120], swim: [126, 198], flee: [204, 240], chase: [342, 402], bite: [408, 474] },
     spine: ['spine1', 'spine2', 'spine3', 'tail'], bend: 0.25, roll: 0.25, pitch: 0.25,
     thin: { lobe: 0.45, gill: 0.3 },
+    mouthDown: 0.22, // 口の位置を、体の中心線から下へ（吻の先。体長に対する割合）
   },
   // アンモナイト: USDZ/Animal/Ammonite.usdz（Sketchfab「Ammonite」Emil van Dam 作。CC BY 4.0）
   // 殻の側へ進む（オウムガイと同じ、後ろ向きの遊泳）
@@ -146,6 +147,59 @@ const ready = new Map(); // id → { scene, clips, box }（読み込みが済ん
 /** 読み込みが済んだモデル（walker.js が使う） */
 export const rigSource = (id) => ready.get(id);
 
+/**
+ * モデル（形・材質・テクスチャ）の GPU のメモリを返す。close: 画像のメモリも返す（ほかで使っていない画像だけ）
+ * 水槽を切り替えたとき、使わなくなったモデルに使う（持ち続けると、切り替えのたびにテクスチャが積み上がる）
+ */
+export function freeModel(root, close = false) {
+  const textures = new Set();
+  root.traverse((o) => {
+    o.geometry?.dispose();
+    o.skeleton?.dispose();
+    for (const m of [].concat(o.material ?? [])) {
+      for (const v of Object.values(m)) if (v?.isTexture) textures.add(v);
+      for (const u of Object.values(m.uniforms ?? {})) if (u?.value?.isTexture) textures.add(u.value);
+      m.dispose();
+    }
+  });
+  for (const t of textures) {
+    t.dispose();
+    if (close) t.source?.data?.close?.();
+  }
+}
+
+/**
+ * モデルの画像（ImageBitmap）のメモリを、GPU へ送った直後に返す。
+ * three.js は、送った後も画像を持ち続ける（4096 × 4096 で 1 枚 64MB。恐竜の谷の 4 種で約 510MB）
+ * 画像を返したテクスチャは、送り直せない（dispose した後は使わない。捨てるときは freeModel でモデルごと捨てる）
+ */
+export function dropImages(root) {
+  root.traverse((o) => {
+    for (const m of [].concat(o.material ?? [])) {
+      for (const t of [...Object.values(m), ...Object.values(m.uniforms ?? {}).map((u) => u?.value)]) {
+        if (!t?.isTexture || t.onUpdate || typeof t.source?.data?.close !== 'function') continue;
+        t.onUpdate = () => {
+          t.source.data.close();
+          t.onUpdate = null;
+        };
+      }
+    }
+  });
+}
+
+/** keep（種の id の集合）に無い、読み込み済みのモデルを捨てる。捨てた id を返す */
+export function releaseRigs(keep) {
+  const gone = [];
+  for (const [id, src] of ready) {
+    if (keep.has(id)) continue;
+    freeModel(src.scene, true);
+    ready.delete(id);
+    loaded.delete(id);
+    gone.push(id);
+  }
+  return gone;
+}
+
 /** glb を読み込み、クリップへ分ける */
 export function loadRig(id) {
   let p = loaded.get(id);
@@ -180,6 +234,7 @@ export function loadRig(id) {
         o.receiveShadow = true;
         for (const m of [].concat(o.material)) polish(m, rig.thin?.[m.name] ?? 0, !!rig.feet);
       });
+      dropImages(gltf.scene);
       ready.set(id, { scene: gltf.scene, clips, box });
     });
     loaded.set(id, p);
@@ -446,6 +501,7 @@ export class RigActor {
     this.mixer.stopAllAction();
     this.mixer.uncacheRoot(this.mixer.getRoot());
     if (this.ripple) for (const m of this.ripple.mats) m.dispose();
+    this.object.traverse((o) => o.skeleton?.dispose()); // 個体ごとの骨の行列のテクスチャ
   }
 }
 

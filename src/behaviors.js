@@ -67,7 +67,7 @@ export const Hunt = ({ range = 4, speed = 1.7, contact = 0.5, reach = 0, biteEve
       me.mem.nextBite = world.time + biteEvery;
       eat = prey;
     }
-    return intent('hunt', prey.pos, { f: speed, motion: 'power', prey, eat });
+    return intent('hunt', world.aim(me, prey), { f: speed, motion: 'power', prey, eat });
   },
 });
 

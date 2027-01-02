@@ -101,9 +101,9 @@ export const FISH_KINDS = [
   { id: 'madai', group: '海水魚', style: 'loose', habitat: 'middle', max: 10, scale: 0.4, behaviors: [Wander()] },
   { id: 'kurodai', group: '海水魚', style: 'loose', habitat: 'middle', max: 10, behaviors: [Wander()] },
   { id: 'mebaru', group: '海水魚', style: 'bottom', habitat: 'bottom', max: 10, prey: ['maiwashi', 'aji', 'kakurekumanomi'], behaviors: [Hunt({ speed: 2 }), Rest(), Wander()] },
-  { id: 'kasago', group: '海水魚', style: 'bottom', habitat: 'bottom', max: 10, scale: 0.8, prey: ['maiwashi', 'aji', 'kakurekumanomi', 'nanyouhagi'], behaviors: [Hunt({ speed: 2 }), Rest(), Wander()] },
-  { id: 'kakurekumanomi', group: '熱帯海水魚', style: 'loose', habitat: 'middle', max: 20, behaviors: [Flee(), Wander()] },
-  { id: 'nanyouhagi', group: '熱帯海水魚', style: 'loose', habitat: 'middle', max: 12, behaviors: [Flee(), Wander()] },
+  { id: 'kasago', group: '海水魚', style: 'bottom', habitat: 'bottom', max: 10, scale: 1.25, prey: ['maiwashi', 'aji', 'kakurekumanomi', 'nanyouhagi'], behaviors: [Hunt({ speed: 2 }), Rest(), Wander()] },
+  { id: 'kakurekumanomi', group: '熱帯海水魚', style: 'loose', habitat: 'bottom', max: 20, behaviors: [Flee(), Wander()] },
+  { id: 'nanyouhagi', group: '熱帯海水魚', style: 'loose', habitat: 'bottom', max: 12, behaviors: [Flee(), Wander()] },
   { id: 'ayu', group: '淡水魚', style: 'school', habitat: 'upper', max: 30, behaviors: [Flock(), Wander()] },
   { id: 'medaka', group: '淡水魚', style: 'school', habitat: 'upper', max: 60, behaviors: [Flee(), Flock(), Wander()] },
   { id: 'nishikigoi', group: '淡水魚', style: 'loose', habitat: 'middle', max: 8, behaviors: [Wander()] },
@@ -111,13 +111,13 @@ export const FISH_KINDS = [
   { id: 'cardinal', group: '熱帯淡水魚', style: 'school', habitat: 'upper', max: 80, behaviors: [Flee(), Flock(), Wander()] },
   { id: 'angelfish', group: '熱帯淡水魚', style: 'loose', habitat: 'middle', max: 12, prey: ['neontetra', 'cardinal', 'medaka'], behaviors: [Hunt(), Rest(), Wander()] },
   // 自作の生き物（骨とクリップで動く。モデルと動きは rig.js）。食性は Biotope3 の定義にならう
-  { id: 'coelacanth', group: '古代の海', style: 'drift', habitat: 'middle', max: 4, prey: ['maiwashi', 'aji', 'nautilus', 'ammonite'], behaviors: [Hunt({ speed: 2.5, reach: 0.15 }), Rest(), Wander()] },
-  { id: 'anomalocaris', group: '古代の海', style: 'loose', habitat: 'middle', max: 4, scale: 0.9, prey: ['maiwashi', 'aji', 'ammonite'], behaviors: [Hunt({ speed: 2, reach: 0.15 }), Rest(), Wander()] },
+  { id: 'coelacanth', group: '古代の海', style: 'drift', habitat: 'middle', max: 4, prey: ['maiwashi', 'aji', 'ammonite'], behaviors: [Hunt({ speed: 2.5, reach: 0.15 }), Rest(), Wander()] },
+  { id: 'anomalocaris', group: '古代の海', style: 'loose', habitat: 'middle', max: 4, scale: 0.9, prey: ['maiwashi', 'aji'], behaviors: [Hunt({ speed: 2, reach: 0.15 }), Rest(), Wander()] },
   // アンプレクトベルア: 食性は Biotope3 の定義（イワシ・サンヨウチュウ）にアジを足す
-  { id: 'amplectobelua', group: '古代の海', style: 'loose', habitat: 'middle', max: 4, scale: 0.8, prey: ['maiwashi', 'aji', 'trilobite'], behaviors: [Hunt({ speed: 2, reach: 0.15 }), Rest(), Wander()] },
+  { id: 'amplectobelua', group: '古代の海', style: 'loose', habitat: 'middle', max: 4, prey: ['maiwashi', 'aji'], behaviors: [Hunt({ speed: 2, reach: 0.15 }), Rest(), Wander()] },
   { id: 'nautilus', group: '古代の海', style: 'drift', habitat: 'middle', max: 10, behaviors: [Flee(), Wander()] },
   // オパビニア: 吻でサンヨウチュウを掴む復元にならい、獲物は砂の上の 2 種
-  { id: 'opabinia', group: '古代の海', style: 'loose', habitat: 'middle', max: 4, scale: 1.2, prey: ['trilobite'], behaviors: [Hunt({ speed: 2, reach: 0.2 }), Rest(), Wander()] },
+  { id: 'opabinia', group: '古代の海', style: 'loose', habitat: 'middle', max: 4, scale: 1.2, prey: ['trilobite'], behaviors: [Hunt({ speed: 2, contact: 0.4 }), Rest(), Wander()] },
   { id: 'ammonite', group: '古代の海', style: 'drift', habitat: 'middle', max: 10, behaviors: [Flee(), Wander()] },
   { id: 'trilobite', group: '古代の海', style: 'crawl', habitat: 'floor', max: 12, behaviors: [Flee(), Wander()] },
   { id: 'hallucigenia', group: '古代の海', style: 'crawl', habitat: 'floor', max: 10, behaviors: [Flee(), Wander()] },
@@ -234,8 +234,8 @@ export const LIGHTS = [
  */
 export const PRESETS = [
   { id: 'reef', ja: '大水槽', size: 'big', sand: 'coral_sand', backdrop: 'rocks', items: BIG_LAYOUT,
-    fish: { maiwashi: { n: 30, scale: 0.8 }, aji: { n: 12, scale: 0.35 }, madai: { n: 2, scale: 0.4 }, kasago: { n: 1, scale: 0.8 }, kakurekumanomi: { n: 4, scale: 1 }, nanyouhagi: { n: 2, scale: 1 },
-      coelacanth: { n: 2, scale: 1 }, anomalocaris: { n: 1, scale: 0.9 }, amplectobelua: { n: 1, scale: 0.8 }, opabinia: { n: 2, scale: 1.2 }, nautilus: { n: 3, scale: 1 }, ammonite: { n: 5, scale: 1 }, trilobite: { n: 10, scale: 1 }, hallucigenia: { n: 5, scale: 1 } } },
+    fish: { maiwashi: { n: 30, scale: 0.8 }, aji: { n: 12, scale: 0.35 }, madai: { n: 2, scale: 0.4 }, kasago: { n: 1, scale: 1.25 }, kakurekumanomi: { n: 4, scale: 1 }, nanyouhagi: { n: 2, scale: 1 },
+      coelacanth: { n: 2, scale: 1 }, anomalocaris: { n: 1, scale: 0.9 }, amplectobelua: { n: 1, scale: 1 }, opabinia: { n: 2, scale: 1.2 }, nautilus: { n: 3, scale: 1 }, ammonite: { n: 5, scale: 1 }, trilobite: { n: 10, scale: 1 }, hallucigenia: { n: 5, scale: 1 } } },
   // 太古の森: Biotope3 の環境「恐竜の森」（陸の水槽）。構成は Biotope3 と同じ（トリケラトプス 3 → 5 に増やした: 被食者レフュージ 2 匹より多く保つ）
   { id: 'ancient', ja: '太古の森', size: 'dino', sand: 'coral_sand', backdrop: 'none', items: [],
     // 捕食者は代謝を下げる（獲物のトリケラトプスが 6 頭までのため。既定の 0.5 では、獲物がレフュージの 2 頭まで減り、ティラノサウルスが餓死した）

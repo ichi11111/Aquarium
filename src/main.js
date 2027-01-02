@@ -1,9 +1,9 @@
 // 入口。描画・カメラ・編集の操作・VR の入口をつなぐ。
-// 世界の座標: 原点は床の上の自分の位置（VR の local-floor）。水槽は前方の暗い空間に置く（置き場所は water.js の PLACE）。
+// 世界の座標: PC では、原点の前方の暗い空間に水槽を置く（置き場所は water.js の PLACE）。VR では、見る人の側を動かして置き方を決める（下の「VR の置き方」）。
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Tank, TIME } from './tank.js';
+import { Tank, TIME, PLACE } from './tank.js';
 import { Post } from './post.js';
 import { School, fishInfo } from './school.js';
 import { loadState, saveState, sanitize, part } from './state.js';
@@ -11,8 +11,35 @@ import { buildUI } from './ui.js';
 import { PRESETS } from './catalog.js';
 
 const stage = document.getElementById('stage');
+
+// ---- 確認用の記録（手元のサーバで開いたときだけ）----
+// 進み具合（起動・読み込みの完了・VR の開始とフレーム数・エラー・描画の中断）を、サーバのアクセス記録へ残す。
+// Vision Pro でページが落ちた場所を、Mac の側から調べるために使う。LAN のアドレスで開いたときか、URL に ?log を付けたときだけ送る（公開版では送らない）
+const QUERY = new URLSearchParams(location.search);
+const DEV = /^(192\.168\.|10\.)/.test(location.hostname) || QUERY.has('log');
+const T0 = performance.now();
+function trace(step, data = {}) {
+  if (!DEV) return;
+  try {
+    navigator.sendBeacon('/__log?' + new URLSearchParams({ step, t: ((performance.now() - T0) / 1000).toFixed(1), ...data }));
+  } catch { /* 記録は、失敗しても何もしない */ }
+}
+addEventListener('error', (e) => trace('error', { msg: String(e.message).slice(0, 160), at: `${String(e.filename).split('/').pop()}:${e.lineno}` }));
+addEventListener('unhandledrejection', (e) => trace('error', { msg: String(e.reason?.message ?? e.reason).slice(0, 160) }));
+addEventListener('pagehide', () => trace('pagehide'));
+
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.domElement.addEventListener('webglcontextlost', () => trace('contextlost'));
+// 描画が止まった後に戻ったら、ページを読み込み直す（画像のメモリを返したテクスチャは送り直せず、白や黒で描かれるため）。
+// 続けて止まる場合に繰り返さないよう、前回から 30 秒以内は読み込み直さない
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  const last = Number(sessionStorage.getItem('aquatank.restored') ?? 0);
+  if (Date.now() - last < 30000) return;
+  sessionStorage.setItem('aquatank.restored', String(Date.now()));
+  trace('restored');
+  location.reload();
+});
 renderer.toneMapping = THREE.ACESFilmicToneMapping; // 明るい所をなだらかに丸める（照明は 1 を超える光の量で当てる）
 renderer.toneMappingExposure = 0.9;
 renderer.shadowMap.enabled = true; // 照明の影（魚・石・水草 → 砂）
@@ -69,15 +96,18 @@ let chain = Promise.resolve();
 const queue = (fn) => (chain = chain.then(fn).catch((e) => console.error(e)));
 
 async function applyAll() {
+  school.prune(app.state.fish); // 前の水槽だけにいた種のモデルを、次の水槽を読み込む前に返す
   await tank.apply(app.state);
   scene.fog = tank.land ? null : tank.fog; // 陸の水槽には、水の減衰を掛けない
   await tank.setItems(app.state.items);
   school.pace = app.state.pace;
   await school.restore(app.state.fish, app.state.eco === 'on');
   school.refit();
+  school.release(); // 前の水槽の種のモデルとテクスチャを返す（Vision Pro では、持ち続けると描画が止まる）
   tank.select(app.selected);
   resetView();
   saveState(app.state);
+  if (vrView) enterVR(); // VR の間に水槽を作り直したら（読み込みの途中で VR に入った場合）、置き方を決め直す
 }
 
 async function applyChange(kind, id) {
@@ -128,7 +158,6 @@ function resize() {
   // 後処理と鏡像の絵の大きさ [画素]。鏡像は画面の 3/4 の細かさ
   const px = renderer.getDrawingBufferSize(new THREE.Vector2());
   post.setSize(px.x, px.y);
-  tank.setMirrorSize(Math.round(px.x * 0.75), Math.round(px.y * 0.75));
 }
 new ResizeObserver(resize).observe(stage);
 
@@ -283,14 +312,81 @@ vrBtn.onclick = async () => {
     console.error(e);
   }
 };
+// VR の置き方: 水槽は作り直さない。見る人の側（カメラの親 rig）を S 倍にして、水槽を 1 ÷ S の大きさに見せる
+// （両目の間隔も S 倍になるので、立体感も小さい水槽のものになる。水の減衰は、元の大きさの水槽のまま）。
+// 値は、見かけの長さ [m]: 水槽の幅の上限・砂の基準面の高さ・自分から手前のガラスまでの距離・床の半径
+const VR = { width: 2.0, sand: 0.7, front: 0.8, floor: 6 };
+const VR_BACK = new THREE.Color().setRGB(0.022, 0.026, 0.036); // VR の周りの色（暗い灰色）
+const VR_FLOOR = new THREE.Color().setRGB(0.05, 0.054, 0.062); // 足もとの床の色（遠くは周りの色へ溶ける）
+const DARK_BACK = scene.background;
+const rig = new THREE.Group();
+rig.add(camera);
+const room = new THREE.Group(); // 台と床（VR の間だけ）
+room.visible = false;
+scene.add(rig, room);
+const standMat = new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.6, fog: false }); // 黒枠と同じ黒
+const floorMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: false });
+let vrView = false; // VR の置き方で描いている間（没入中か、確認用の表示）
+
+function enterVR() {
+  const S = Math.max(1, tank.dims.w / VR.width);
+  rig.scale.setScalar(S);
+  rig.position.set(0, PLACE.y - S * VR.sand, S * VR.front - PLACE.front);
+  for (const o of room.children) o.geometry.dispose();
+  room.clear();
+  // 台: 黒枠の下から床まで。黒枠より見かけ 1cm 外へ出す
+  const box = tank.outline();
+  const y0 = rig.position.y;
+  const stand = new THREE.Mesh(new THREE.BoxGeometry(box.max.x - box.min.x + 0.02 * S, box.min.y - y0, box.max.z - box.min.z + 0.02 * S), standMat);
+  stand.position.set((box.min.x + box.max.x) / 2, (box.min.y + y0) / 2, (box.min.z + box.max.z) / 2);
+  // 床: 自分の足もとを中心にした円。中心は床の色、ふちは周りの色
+  const geo = new THREE.CircleGeometry(VR.floor * S, 64);
+  const n = geo.attributes.position.count;
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) (i === 0 ? VR_FLOOR : VR_BACK).toArray(col, i * 3);
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const floor = new THREE.Mesh(geo, floorMat);
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(rig.position.x, y0, rig.position.z);
+  room.add(stand, floor);
+  room.visible = true;
+  scene.background = VR_BACK;
+  // VR で使わない描画先（後処理・鏡像）のメモリを返す。戻すのは leaveVR の resize()
+  post.setSize(4, 4);
+  vrView = true;
+}
+
+function leaveVR() {
+  rig.scale.setScalar(1);
+  rig.position.set(0, 0, 0);
+  room.visible = false;
+  scene.background = DARK_BACK;
+  vrView = false;
+  resize();
+  resetView();
+}
+
+/** 確認用: VR の置き方を PC の画面で見る。見る人の目は、床から eye [m]・下向きに pitch [rad]・左右へ yaw [rad] */
+function vrPreview(on, eye = 1.2, pitch = -0.1, yaw = 0) {
+  if (!on) return leaveVR();
+  enterVR();
+  camera.position.set(0, eye, 0);
+  camera.rotation.set(pitch, yaw, 0, 'YXZ');
+}
+
+let vrFrames = 0;
 renderer.xr.addEventListener('sessionstart', () => {
   vrBtn.classList.add('on');
-  tank.mirrorsOff();
+  vrFrames = 0;
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  trace('vr-start', { buffer: `${size.x}x${size.y}` });
+  enterVR();
+  trace('vr-placed', { S: rig.scale.x.toFixed(2) });
 });
 renderer.xr.addEventListener('sessionend', () => {
   vrBtn.classList.remove('on');
-  resize();
-  resetView();
+  trace('vr-end', { frames: vrFrames });
+  leaveVR();
 });
 
 // ---- 毎フレーム ----
@@ -320,11 +416,11 @@ renderer.setAnimationLoop(() => {
   last = now;
   TIME.value += dt;
   school.update(dt);
-  if (!renderer.xr.isPresenting) controls.update();
-  if (renderer.xr.isPresenting) {
+  if (!vrView) controls.update();
+  if (vrView) {
     renderer.render(scene, camera);
+    if (renderer.xr.isPresenting && [1, 30, 300, 1800].includes(++vrFrames)) trace('vr-frame', { n: vrFrames, fps, tris: renderer.info.render.triangles });
   } else {
-    tank.updateMirrors(renderer, scene, camera);
     post.render(scene, camera, TIME.value);
   }
   fpsT += dt;
@@ -339,8 +435,13 @@ renderer.setAnimationLoop(() => {
 });
 
 // 確認用（コンソールから状態を見る）
-window.__aq = { app, tank, school, camera, controls, renderer, scene, post, fps: () => fps };
+window.__aq = { app, tank, school, camera, controls, renderer, scene, post, fps: () => fps, vrPreview };
 
 setEditing(true);
 resize();
-queue(applyAll).then(() => document.getElementById('loading').classList.add('done'));
+trace('boot', { dpr: devicePixelRatio, touch: navigator.maxTouchPoints, xr: navigator.xr ? 1 : 0, win: `${innerWidth}x${innerHeight}`, tex: renderer.capabilities.maxTextureSize, scene: app.state.scene });
+queue(applyAll).then(() => {
+  document.getElementById('loading').classList.add('done');
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  trace('loaded', { buffer: `${size.x}x${size.y}`, n: school.agents.length });
+});

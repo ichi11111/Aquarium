@@ -25,7 +25,9 @@ THREE.ShaderChunk.fog_pars_fragment = /* glsl */ `
 uniform vec3 fogColor; uniform float fogNear; uniform float fogFar;
 varying vec3 vAqView;
 vec3 aqWater(vec3 col) {
-  float dist = length(vAqView);
+  // viewMatrix の縮尺 vs（VR では、見る人を S 倍にして水槽を小さく見せる。vs ＝ 1 ÷ S）で割り、世界の長さに戻す
+  float vs = length(viewMatrix[0].xyz);
+  float dist = length(vAqView) / vs;
   if (fogFar < 100.0) return mix(col, fogColor, smoothstep(fogNear, fogFar, dist));
   float p = fogFar;
   float water = floor(p / 65536.0); p -= water * 65536.0;
@@ -33,7 +35,7 @@ vec3 aqWater(vec3 col) {
   float width = p - depth * 256.0;
   vec3 bmin = vec3(-0.01 * width, ${(PLACE.y + PLACE.base).toFixed(4)}, ${(-PLACE.front).toFixed(4)} - 0.02 * depth);
   vec3 bmax = vec3(0.01 * width, ${PLACE.y.toFixed(4)} + 0.02 * water, ${(-PLACE.front).toFixed(4)});
-  vec3 rd = transpose(mat3(viewMatrix)) * vAqView / dist;
+  vec3 rd = normalize(transpose(mat3(viewMatrix)) * vAqView);
   vec3 inv = 1.0 / rd;
   vec3 t0 = (bmin - cameraPosition) * inv, t1 = (bmax - cameraPosition) * inv;
   vec3 mn = min(t0, t1), mx = max(t0, t1);
@@ -55,95 +57,14 @@ const fogUniforms = () => THREE.UniformsUtils.clone(THREE.UniformsLib.fog);
 /** 自前のシェーダの出口: トーンマッピングと色空間の変換（水の減衰は、各シェーダの中で掛ける） */
 export const TONE = '#if defined( TONE_MAPPING )\n  gl_FragColor.rgb = toneMapping( gl_FragColor.rgb );\n#endif\n#include <colorspace_fragment>';
 
-// ---- 鏡 ----
-// 面の向こうへ折り返したカメラで場面をもう一度描き、その絵を面に貼る（平面の鏡像）。
-// 水の中から見た水面とガラスは、浅い角度で全反射して鏡になる
-
-const MIRRORS = new Set();
-const _n = new THREE.Vector3(), _p = new THREE.Vector3(), _c = new THREE.Vector3(), _v = new THREE.Vector3(), _t = new THREE.Vector3();
-const _rot = new THREE.Matrix4(), _plane = new THREE.Plane(), _clip = new THREE.Vector4(), _q = new THREE.Vector4();
-
-export class Mirror extends THREE.Mesh {
-  /** 面の法線はローカルの +Z（見る側）。material の uniforms.tMirror・uMirrorM・uOn を書き込む */
-  constructor(geometry, material) {
-    super(geometry, material);
-    this.target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
-    this.virtual = new THREE.PerspectiveCamera();
-    material.uniforms.tMirror.value = this.target.texture;
-    MIRRORS.add(this);
-  }
-
-  setSize(w, h) {
-    this.target.setSize(w, h);
-  }
-
-  /** 見る側にカメラがあれば鏡像を描く。描いたら true */
-  update(renderer, scene, camera) {
-    const u = this.material.uniforms;
-    _p.setFromMatrixPosition(this.matrixWorld);
-    _c.setFromMatrixPosition(camera.matrixWorld);
-    _rot.extractRotation(this.matrixWorld);
-    _n.set(0, 0, 1).applyMatrix4(_rot);
-    _v.subVectors(_p, _c);
-    if (_v.dot(_n) > 0) return false; // カメラが面の裏にある
-    const cam = this.virtual;
-    // カメラの位置・注視点・上向きを、面で折り返す
-    _v.reflect(_n).negate().add(_p);
-    _rot.extractRotation(camera.matrixWorld);
-    _t.set(0, 0, -1).applyMatrix4(_rot).add(_c);
-    _t.subVectors(_p, _t).reflect(_n).negate().add(_p);
-    cam.position.copy(_v);
-    cam.up.set(0, 1, 0).applyMatrix4(_rot).reflect(_n);
-    cam.lookAt(_t);
-    cam.near = camera.near;
-    cam.far = camera.far;
-    cam.updateMatrixWorld();
-    cam.projectionMatrix.copy(camera.projectionMatrix);
-    // 面の上の点 → 鏡像の絵の座標
-    u.uMirrorM.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse).multiply(this.matrixWorld);
-    // 面より手前（鏡の裏側）の物を描かないよう、手前の切り取り面を鏡の面に合わせる
-    _plane.setFromNormalAndCoplanarPoint(_n, _p).applyMatrix4(cam.matrixWorldInverse);
-    _clip.set(_plane.normal.x, _plane.normal.y, _plane.normal.z, _plane.constant);
-    const e = cam.projectionMatrix.elements;
-    _q.set((Math.sign(_clip.x) + e[8]) / e[0], (Math.sign(_clip.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]);
-    _clip.multiplyScalar(2 / _clip.dot(_q));
-    e[2] = _clip.x;
-    e[6] = _clip.y;
-    e[10] = _clip.z + 1 - 0.002;
-    e[14] = _clip.w;
-
-    const shown = [];
-    for (const m of MIRRORS) {
-      shown.push(m.visible);
-      m.visible = false;
-    }
-    const before = { target: renderer.getRenderTarget(), xr: renderer.xr.enabled, shadow: renderer.shadowMap.autoUpdate };
-    renderer.xr.enabled = false;
-    renderer.shadowMap.autoUpdate = false;
-    renderer.setRenderTarget(this.target);
-    renderer.clear();
-    renderer.render(scene, cam);
-    renderer.setRenderTarget(before.target);
-    renderer.xr.enabled = before.xr;
-    renderer.shadowMap.autoUpdate = before.shadow;
-    let i = 0;
-    for (const m of MIRRORS) m.visible = shown[i++];
-    u.uOn.value = 1;
-    return true;
-  }
-
-  dispose() {
-    MIRRORS.delete(this);
-    this.target.dispose();
-  }
-}
+// ---- 水面とガラス ----
+// 鏡像（面で折り返したカメラでの描き直し）は使わない（2027-01-03 に削除。描画先 1 枚で 100MB を超え、Vision Pro で描画が止まる）。
+// 水の中から浅い角度で見た水面とガラス（全反射する向き）は、水の色で塗る
 
 const MIRROR_VERT = /* glsl */ `
-uniform mat4 uMirrorM;
-varying vec4 vM; varying vec3 vW; varying vec3 vN; varying vec2 vL;
+varying vec3 vW; varying vec3 vN; varying vec2 vL;
 #include <fog_pars_vertex>
 void main() {
-  vM = uMirrorM * vec4(position, 1.0);
   vec4 w = modelMatrix * vec4(position, 1.0);
   vW = w.xyz;
   vN = normalize(mat3(modelMatrix) * vec3(0.0, 0.0, 1.0));
@@ -167,9 +88,9 @@ vec2 ripple(vec2 p, float t) {
 
 // 水面。下から: 浅い角度は鏡（水槽の中が映る）、真上に近い角度（スネルの窓）は暗い部屋と照明。上から: 照明の映り込みだけの薄い膜
 const SURFACE_FRAG = /* glsl */ `
-uniform sampler2D tMirror; uniform float uOn; uniform float uTime;
+uniform float uTime;
 uniform vec3 uLamp; uniform vec3 uLight; uniform float uBright; uniform vec2 uHalf;
-varying vec4 vM; varying vec3 vW; varying vec3 vN; varying vec2 vL;
+varying vec3 vW; varying vec3 vN; varying vec2 vL;
 #include <fog_pars_fragment>
 ${RIPPLE}
 void main() {
@@ -182,9 +103,7 @@ void main() {
   vec3 col; float alpha;
   if (v.y < 0.0) {
     float graze = 1.0 - abs(v.y);
-    vec4 uv = vM;
-    uv.xy += g * 0.02 * uv.w;
-    vec3 refl = mix(vec3(0.004, 0.009, 0.022) * uBright, texture2DProj(tMirror, uv).rgb, uOn);
+    vec3 refl = vec3(0.012, 0.03, 0.075) * uBright * (1.0 + 0.6 * g.x); // 全反射する向きは、水の色（さざ波で濃淡）
     float mirror = smoothstep(0.2, 0.32, graze);
     vec3 up = normalize(-v + vec3(g.x, 0.0, g.y) * 0.5);
     vec3 window = vec3(0.004, 0.006, 0.022) + lamp * (0.5 * pow(max(dot(up, toLamp), 0.0), 28.0) + 6.0 * pow(max(dot(up, toLamp), 0.0), 600.0));
@@ -207,8 +126,8 @@ void main() {
 
 // ガラス 1 枚。水の側（内側）から浅い角度で見ると全反射して鏡になる。外から見ると、ほぼ透明な薄い色
 const PANE_FRAG = /* glsl */ `
-uniform sampler2D tMirror; uniform float uOn;
-varying vec4 vM; varying vec3 vW; varying vec3 vN; varying vec2 vL;
+uniform float uBright; uniform float uTop;
+varying vec3 vW; varying vec3 vN; varying vec2 vL;
 #include <fog_pars_fragment>
 void main() {
   vec3 v = normalize(cameraPosition - vW);
@@ -216,12 +135,10 @@ void main() {
   vec3 col; float alpha;
   if (c > 0.0) {
     // 水の中を通って内側の面を見ている。面の法線から 48.6° より浅い向きは全反射
-    float tir = smoothstep(0.7, 0.6, c) * uOn;
-    col = texture2DProj(tMirror, vM).rgb * vec3(0.8, 0.88, 0.9);
+    // 全反射する向きは、水の色で塗る（上ほど明るい。外の周りが透けない）
+    float tir = smoothstep(0.7, 0.6, c);
+    col = mix(vec3(0.005, 0.012, 0.03), vec3(0.014, 0.036, 0.09), smoothstep(-uTop, uTop, vL.y)) * uBright;
     alpha = tir * 0.97;
-    #ifdef USE_FOG
-      col = aqWater(col);
-    #endif
     col *= alpha;
   } else {
     float f = 0.04 + 0.96 * pow(1.0 + c, 5.0);
@@ -232,20 +149,16 @@ void main() {
   ${TONE}
 }`;
 
-// 鏡の面は、色に透明度を掛けた値を足す（色 ＋ 奥 ×（1 − 透明度））
+// 水面とガラスは、色に透明度を掛けた値を足す（色 ＋ 奥 ×（1 − 透明度））
 const PREMULTIPLIED = { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor };
-
-function mirrorUniforms(more = {}) {
-  return { ...fogUniforms(), tMirror: { value: null }, uMirrorM: { value: new THREE.Matrix4() }, uOn: { value: 0 }, ...more };
-}
 
 /** 水面の板（幅 w・奥行き d）。表（ローカルの +Z）を下へ向けて置く */
 export function makeSurface(w, d) {
   const mat = new THREE.ShaderMaterial({
-    uniforms: mirrorUniforms({ uTime: TIME, uLamp: WATER.lamp, uLight: WATER.light, uBright: WATER.bright, uHalf: { value: new THREE.Vector2(w / 2, d / 2) } }),
+    uniforms: ({ ...fogUniforms(), uTime: TIME, uLamp: WATER.lamp, uLight: WATER.light, uBright: WATER.bright, uHalf: { value: new THREE.Vector2(w / 2, d / 2) } }),
     vertexShader: MIRROR_VERT, fragmentShader: SURFACE_FRAG, side: THREE.DoubleSide, fog: true, ...PREMULTIPLIED,
   });
-  const m = new Mirror(new THREE.PlaneGeometry(w, d), mat);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
   m.rotation.x = Math.PI / 2;
   m.renderOrder = 2;
   return m;
@@ -254,9 +167,9 @@ export function makeSurface(w, d) {
 /** ガラス 1 枚（幅 w・高さ h）。表（ローカルの +Z）を水槽の内側へ向けて置く */
 export function makePane(w, h) {
   const mat = new THREE.ShaderMaterial({
-    uniforms: mirrorUniforms(), vertexShader: MIRROR_VERT, fragmentShader: PANE_FRAG, side: THREE.DoubleSide, fog: true, ...PREMULTIPLIED,
+    uniforms: { ...fogUniforms(), uBright: WATER.bright, uTop: { value: h / 2 } }, vertexShader: MIRROR_VERT, fragmentShader: PANE_FRAG, side: THREE.DoubleSide, fog: true, ...PREMULTIPLIED,
   });
-  const m = new Mirror(new THREE.PlaneGeometry(w, h), mat);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
   m.renderOrder = 3;
   return m;
 }
@@ -303,11 +216,11 @@ export function makeDust(w, d, water, n) {
         transformed.y += 0.008 * sin(uAqTime * 0.31 + seed.y * 6.283);
         transformed.z += 0.006 * cos(uAqTime * 0.23 + seed.z * 6.283);
         vAqLit = (1.0 - 0.75 * smoothstep(0.15, 0.5, abs(transformed.x) / uAqW)) * (0.4 + 1.2 * seed.y * seed.y);`)
-      .replace('gl_PointSize = size;', 'gl_PointSize = size * (0.5 + seed.z);');
+      .replace('gl_PointSize = size;', 'gl_PointSize = size * (0.5 + seed.z) * length(viewMatrix[0].xyz);'); // 見る人の縮尺（VR）で、粒の見かけの大きさを保つ
     sh.fragmentShader = 'uniform vec3 uAqLight; uniform float uAqBright; varying float vAqLit;\n' + sh.fragmentShader
       .replace('#include <color_fragment>', '#include <color_fragment>\n\tdiffuseColor.rgb *= uAqLight * uAqBright * vAqLit;');
   };
-  mat.customProgramCacheKey = () => 'aq-dust2';
+  mat.customProgramCacheKey = () => 'aq-dust3';
   const points = new THREE.Points(geo, mat);
   points.frustumCulled = false;
   points.renderOrder = 1;

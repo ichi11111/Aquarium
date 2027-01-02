@@ -12,7 +12,7 @@ import { loadFish, createFish, FISH, FishActor } from '../kit/fish-kit.js';
 import { HABITATS, FISH_KINDS, STYLES, ACTS, MAX_FISH } from './catalog.js';
 import { TUNE, ENERGY } from './behaviors.js';
 import { Habitat } from './habitat.js';
-import { RIGS, loadRig, createRig } from './rig.js';
+import { RIGS, loadRig, createRig, releaseRigs } from './rig.js';
 import { createWalker } from './walker.js';
 
 const FISH_DIR = new URL('../kit/fish/', import.meta.url).href;
@@ -230,6 +230,23 @@ export class School {
     return a;
   }
 
+  /**
+   * 次の水槽にいない種の個体を消し、モデルを捨てる（次の水槽を読み込む前に呼ぶ）。
+   * 読み込んだ後に捨てると、前の水槽と次の水槽のテクスチャを同時に持つ（Vision Pro で、切り替えの途中に描画が止まった）
+   */
+  prune(fish) {
+    const stays = (id) => fish[id]?.n > 0;
+    for (const a of [...this.agents]) if (!stays(a.kind.id)) this.#remove(a);
+    for (const id of releaseRigs(new Set(Object.keys(fish).filter(stays)))) loaded.delete(id);
+  }
+
+  /** いまの水槽にいない種のモデルを捨てる（水槽を作り直した後に呼ぶ。魚キットの魚は小さいため持ち続ける） */
+  release() {
+    const keep = new Set(this.agents.map((a) => a.kind.id));
+    for (const [id, n] of this.#cap) if (n > 0) keep.add(id);
+    for (const id of releaseRigs(keep)) loaded.delete(id);
+  }
+
   #remove(a) {
     a.dead = true;
     this.#tank.group.remove(a.actor.object);
@@ -309,15 +326,34 @@ export class School {
     return best;
   }
 
-  /** 口の位置（体の中心から、進む向きへ MOUTH × 体長） */
+  /** 口の位置（体の中心から、進む向きへ MOUTH × 体長。吻で捕る種は、さらに下へ mouthDown × 体長） */
   mouth(a, out) {
     const ce = Math.cos(a.elev) * MOUTH * a.len;
-    return out.set(a.pos.x + Math.sin(a.yaw) * ce, a.pos.y + Math.sin(a.elev) * MOUTH * a.len, a.pos.z + Math.cos(a.yaw) * ce);
+    const down = (RIGS[a.kind.id]?.mouthDown ?? 0) * a.len;
+    return out.set(a.pos.x + Math.sin(a.yaw) * ce, a.pos.y + Math.sin(a.elev) * MOUTH * a.len - down, a.pos.z + Math.cos(a.yaw) * ce);
   }
 
-  /** 自身の口から、獲物の中心までの距離 [m] */
+  /** 旋回の半径の下限 [m]。吻で捕る種は、獲物の近く（狙う点から 1.5 × 体長 以内）で小回りする（吻の先を獲物へ合わせるため） */
+  #radius(a) {
+    const r = a.actor.turnRadius;
+    if (a.state !== 'hunt' || !a.aimAt || !RIGS[a.kind.id]?.mouthDown) return r;
+    return a.pos.distanceTo(a.aimAt) < 1.5 * a.len ? 0.55 * r : r;
+  }
+
+  /**
+   * 捕食で向かう点。口が体の中心線より下にある種（吻で捕る種）は、獲物の真上（口の下がりの分）を狙い、
+   * 吻の先を獲物に合わせる。ほかの種は、獲物の位置
+   */
+  aim(a, prey) {
+    const down = (RIGS[a.kind.id]?.mouthDown ?? 0) * a.len;
+    if (!down) return prey.pos;
+    const q = prey.walk ? prey.actor.object.position : prey.pos;
+    return (a.aimAt ??= new THREE.Vector3()).set(q.x, q.y + down, q.z);
+  }
+
+  /** 自身の口から、獲物の中心までの距離 [m]。砂の上を歩く獲物は、表示の位置（砂の面）で測る */
   mouthDistance(a, prey) {
-    return this.mouth(a, tmp).distanceTo(prey.pos);
+    return this.mouth(a, tmp).distanceTo(prey.walk ? prey.actor.object.position : prey.pos);
   }
 
   /** 肉食の種に、いま捕食できる獲物がいるか（UI の注意書き用）。体長は設定の倍率から求める */
@@ -475,7 +511,7 @@ export class School {
     const room = land ? this.#room(a, it.prey) : 1; // 前の恐竜との間隔（0 ＝ 触れている 〜 1 ＝ 空いている）
     //    ふさがれたら、相手の横を抜ける向き（相手の方位 ± 100°のうち、行きたい向きに近い方）へ回る
     if (room < 0.3) e = wrap(a.blockYaw + (wrap(a.yawGoal - a.blockYaw) >= 0 ? 1.75 : -1.75) - a.yaw);
-    if (a.actor.turnRadius) omegaMax = Math.min(omegaMax, (land ? Math.max(a.speed, room < 0.5 ? 0.6 * a.cruise : 0) : Math.max(a.speed, 0.2 * a.cruise)) / a.actor.turnRadius);
+    if (a.actor.turnRadius) omegaMax = Math.min(omegaMax, (land ? Math.max(a.speed, room < 0.5 ? 0.6 * a.cruise : 0) : Math.max(a.speed, 0.2 * a.cruise)) / this.#radius(a));
     const omegaGoal = clamp(e * 3.2, -omegaMax, omegaMax);
     a.omega += (omegaGoal - a.omega) * Math.min(1, dt / st.tau);
     if (land) a.omega = clamp(a.omega, -omegaMax, omegaMax);
@@ -685,7 +721,7 @@ export class School {
     const noseMargin = L * 0.1;
     // 捕食の状態では、砂まで下りる（habitat.js の floorGap）。上下の余白をそれより小さくして、下りた高さを「当たり」と数えない
     const marginY = a.dive ? 0.7 * this.#habitat.diveGap(a) : margin * 0.6;
-    const omegaMax = a.actor.turnRadius ? Math.min(a.style.turn, v / a.actor.turnRadius) : a.style.turn;
+    const omegaMax = a.actor.turnRadius ? Math.min(a.style.turn, v / this.#radius(a)) : a.style.turn;
     const near = this.#near;
     const best = { i: 0, elev: wantElev, cost: Infinity, hit: 0 };
     const ground = a.walk ? Math.max(HABITATS[a.kind.habitat].floor * L, 0.5 * (a.actor.height ?? 0) + 0.05 * L) : 0; // 歩く種: 砂からの高さを保って試す（上下の候補は使わない）
@@ -713,7 +749,7 @@ export class School {
           const soon = (STEPS + 1 - s) / STEPS; // 近い時刻の当たりほど重い
           // 当たりは、体の中心（余白 0.3 体長）と鼻先（余白 0.1 体長）の 2 点で調べる
           nose.set(probe.x + Math.sin(yaw) * ce * reach, probe.y + Math.sin(elev) * reach, probe.z + Math.cos(yaw) * ce * reach);
-          const pen = Math.max(tank.penetration(probe, margin, marginY), tank.penetration(nose, noseMargin));
+          const pen = Math.max(tank.penetration(probe, margin, marginY), a.dive ? 0 : tank.penetration(nose, noseMargin));
           if (pen > 0) {
             cost += (4 + (60 * pen) / L) * soon;
             hit = Math.max(hit, soon);
