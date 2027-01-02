@@ -316,7 +316,7 @@ vrBtn.onclick = async () => {
   const session = renderer.xr.getSession();
   if (session) return session.end();
   try {
-    renderer.xr.setSession(await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor', 'layers'] }));
+    renderer.xr.setSession(await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] }));
   } catch (e) {
     console.error(e);
   }
@@ -383,6 +383,7 @@ function vrPreview(on, eye = 1.2, pitch = -0.1, yaw = 0) {
 }
 
 let vrFrames = 0;
+let xrTarget = null; // VR の描画先。three.js は VR の終了で捨てないため、ここで捨てる（VR に入り直すたびに積み上がる）
 renderer.xr.addEventListener('sessionstart', () => {
   vrBtn.classList.add('on');
   vrFrames = 0;
@@ -394,6 +395,11 @@ renderer.xr.addEventListener('sessionstart', () => {
 renderer.xr.addEventListener('sessionend', () => {
   vrBtn.classList.remove('on');
   trace('vr-end', { frames: vrFrames });
+  if (xrTarget?.samples > 0) {
+    xrTarget.depthTexture?.dispose();
+    xrTarget.dispose();
+  }
+  xrTarget = null;
   leaveVR();
 });
 
@@ -427,7 +433,8 @@ renderer.setAnimationLoop(() => {
   if (!vrView) controls.update();
   // 後処理は使わず、直接描く（全機器。後処理の描画先は 200MB を超え、Vision Pro で描画が止まる。2027-01-03）
   renderer.render(scene, camera);
-  if (renderer.xr.isPresenting && [1, 30, 300, 1800].includes(++vrFrames)) trace('vr-frame', { n: vrFrames, fps, tris: renderer.info.render.triangles });
+  if (renderer.xr.isPresenting) xrTarget = renderer.getRenderTarget();
+  if (renderer.xr.isPresenting && [1, 30, 300, 1800].includes(++vrFrames)) trace('vr-frame', { n: vrFrames, fps, tris: renderer.info.render.triangles, rt: `${xrTarget?.width}x${xrTarget?.height}s${xrTarget?.samples}` });
   fpsT += dt;
   fpsN++;
   if (fpsT > 0.5) {
