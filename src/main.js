@@ -4,7 +4,6 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Tank, TIME, PLACE } from './tank.js';
-import { Post } from './post.js';
 import { School, fishInfo } from './school.js';
 import { loadState, saveState, sanitize, part } from './state.js';
 import { buildUI } from './ui.js';
@@ -30,15 +29,29 @@ addEventListener('pagehide', () => trace('pagehide'));
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-renderer.domElement.addEventListener('webglcontextlost', () => trace('contextlost'));
-// 描画が止まった後に戻ったら、ページを読み込み直す（画像のメモリを返したテクスチャは送り直せず、白や黒で描かれるため）。
-// 続けて止まる場合に繰り返さないよう、前回から 30 秒以内は読み込み直さない
-renderer.domElement.addEventListener('webglcontextrestored', () => {
-  const last = Number(sessionStorage.getItem('aquatank.restored') ?? 0);
-  if (Date.now() - last < 30000) return;
-  sessionStorage.setItem('aquatank.restored', String(Date.now()));
-  trace('restored');
-  location.reload();
+let leaving = false;
+/** GPU のメモリを返してから、ページを読み込み直す（設定は保存済み。新しいページは、保存した水槽から始まる） */
+function restart() {
+  if (leaving) return;
+  leaving = true;
+  renderer.setAnimationLoop(null);
+  const note = document.createElement('div');
+  note.textContent = '読み込み中…';
+  note.style.cssText = 'position:fixed;inset:0;display:grid;place-items:center;background:#01010a;color:#9fb0c8;font-size:15px;z-index:99';
+  document.body.append(note);
+  try { renderer.dispose(); renderer.forceContextLoss(); } catch {}
+  setTimeout(() => location.reload(), 700);
+}
+// 描画が止まったら（メモリ不足）、ページを読み込み直す。画像のメモリを返したテクスチャは送り直せず、戻っても白や黒で描かれるため。
+// 続けて止まる場合に繰り返さないよう、2 分間に 3 回まで
+renderer.domElement.addEventListener('webglcontextlost', () => {
+  if (leaving) return;
+  trace('contextlost');
+  const now = Date.now();
+  const times = JSON.parse(sessionStorage.getItem('aquatank.lost') ?? '[]').filter((t) => now - t < 120000);
+  if (times.length >= 3) return;
+  sessionStorage.setItem('aquatank.lost', JSON.stringify([...times, now]));
+  restart();
 });
 renderer.toneMapping = THREE.ACESFilmicToneMapping; // 明るい所をなだらかに丸める（照明は 1 を超える光の量で当てる）
 renderer.toneMappingExposure = 0.9;
@@ -63,7 +76,6 @@ const tank = new Tank(renderer);
 scene.add(tank.group);
 scene.fog = tank.fog;
 const school = new School(tank);
-const post = new Post(renderer);
 
 const app = {
   state: loadState(),
@@ -155,9 +167,6 @@ function resize() {
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  // 後処理と鏡像の絵の大きさ [画素]。鏡像は画面の 3/4 の細かさ
-  const px = renderer.getDrawingBufferSize(new THREE.Vector2());
-  post.setSize(px.x, px.y);
 }
 new ResizeObserver(resize).observe(stage);
 
@@ -352,7 +361,6 @@ function enterVR() {
   room.visible = true;
   scene.background = VR_BACK;
   // VR で使わない描画先（後処理・鏡像）のメモリを返す。戻すのは leaveVR の resize()
-  post.setSize(4, 4);
   vrView = true;
 }
 
@@ -417,12 +425,9 @@ renderer.setAnimationLoop(() => {
   TIME.value += dt;
   school.update(dt);
   if (!vrView) controls.update();
-  if (vrView) {
-    renderer.render(scene, camera);
-    if (renderer.xr.isPresenting && [1, 30, 300, 1800].includes(++vrFrames)) trace('vr-frame', { n: vrFrames, fps, tris: renderer.info.render.triangles });
-  } else {
-    post.render(scene, camera, TIME.value);
-  }
+  // 後処理は使わず、直接描く（全機器。後処理の描画先は 200MB を超え、Vision Pro で描画が止まる。2027-01-03）
+  renderer.render(scene, camera);
+  if (renderer.xr.isPresenting && [1, 30, 300, 1800].includes(++vrFrames)) trace('vr-frame', { n: vrFrames, fps, tris: renderer.info.render.triangles });
   fpsT += dt;
   fpsN++;
   if (fpsT > 0.5) {
@@ -435,7 +440,7 @@ renderer.setAnimationLoop(() => {
 });
 
 // 確認用（コンソールから状態を見る）
-window.__aq = { app, tank, school, camera, controls, renderer, scene, post, fps: () => fps, vrPreview };
+window.__aq = { app, tank, school, camera, controls, renderer, scene, fps: () => fps, vrPreview };
 
 setEditing(true);
 resize();
